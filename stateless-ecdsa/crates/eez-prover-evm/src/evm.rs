@@ -1,7 +1,8 @@
 //! Native deposit minting and fee collection around the Ethereum EVM.
 //!
 //! Uses the Ethereum Revm handler for ordinary transactions and a native handler
-//! that omits nonce validation/increment, with matching inspector dispatch.
+//! that omits nonce validation/increment, with matching inspector dispatch. A
+//! third handler replays L1-to-L2 reads.
 
 use alloy_evm::{
     Database, EthEvmFactory, Evm, EvmEnv, EvmFactory, eth::EthEvmContext,
@@ -15,12 +16,15 @@ use revm::{
     context_interface::{
         Cfg, ContextTr, JournalTr, Transaction,
         journaled_state::account::JournaledAccountTr,
-        result::{EVMError, HaltReason, ResultAndState},
+        result::{EVMError, ExecutionResult, HaltReason, ResultAndState},
     },
-    handler::{EthFrame, Handler, instructions::EthInstructions, pre_execution},
+    handler::{EthFrame, Handler, MainnetHandler, instructions::EthInstructions, pre_execution},
     inspector::InspectorHandler,
     inspector::NoOpInspector,
-    interpreter::{InitialAndFloorGas, interpreter::EthInterpreter},
+    interpreter::{
+        FrameInput, GasTracker, InitialAndFloorGas, interpreter::EthInterpreter,
+        interpreter_action::FrameInit,
+    },
     primitives::hardfork::SpecId,
     state::Account,
 };
@@ -32,6 +36,9 @@ type Inner<DB, I> = RevmEvm<
     PrecompilesMap,
     EthFrame,
 >;
+
+/// Gas of one L1-to-L2 read.
+const READ_GAS_LIMIT: u64 = 30_000_000;
 
 pub struct EezEvm<DB: Database, I> {
     ethereum: Inner<DB, I>,
@@ -294,6 +301,26 @@ impl<DB: Database, I: Inspector<EthEvmContext<DB>>> EezEvm<DB, I> {
         let state = self.ethereum.finalize();
         Ok(ResultAndState::new(result?, state))
     }
+
+    /// Run one L1-to-L2 read from `caller` by the rules of eez-rollup0's
+    /// proof-signer `SPEC.md` §11.1, keeping none of its state.
+    pub fn execute_read(
+        &mut self,
+        caller: Address,
+        target: Address,
+        data: Bytes,
+    ) -> Result<ExecutionResult, EVMError<DB::Error>> {
+        self.ethereum.ctx.tx = TxEnv {
+            caller,
+            kind: TxKind::Call(target),
+            data,
+            gas_limit: READ_GAS_LIMIT,
+            ..Default::default()
+        };
+        let result = ReadHandler(std::marker::PhantomData).run(&mut self.ethereum);
+        self.ethereum.finalize();
+        result
+    }
 }
 
 struct NativeHandler<DB: Database, I>(std::marker::PhantomData<(DB, I)>);
@@ -324,4 +351,58 @@ impl<DB: Database, I: Inspector<EthEvmContext<DB>>> Handler for NativeHandler<DB
 
 impl<DB: Database, I: Inspector<EthEvmContext<DB>>> InspectorHandler for NativeHandler<DB, I> {
     type IT = EthInterpreter;
+}
+
+/// An Ethereum call without sender, fee or gas-cap checks, in static context.
+struct ReadHandler<DB: Database, I>(std::marker::PhantomData<(DB, I)>);
+
+impl<DB: Database, I: Inspector<EthEvmContext<DB>>> Handler for ReadHandler<DB, I> {
+    type Evm = Inner<DB, I>;
+    type Error = EVMError<DB::Error>;
+    type HaltReason = HaltReason;
+
+    fn validate_env(&self, _: &mut Self::Evm) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Osaka's per-transaction cap would leave the read less than its full gas.
+    fn tx_gas(&self, evm: &mut Self::Evm, gas: &InitialAndFloorGas) -> GasTracker {
+        let limit = evm.ctx.tx.gas_limit;
+        let (remaining, reservoir) = gas.initial_gas_and_reservoir(limit, u64::MAX);
+        GasTracker::new(limit, remaining, reservoir)
+    }
+
+    /// The nonce bump is visible to the read: it gives an undeployed proxy an
+    /// account. Upstream also loads the sender's code, which a deployed proxy's
+    /// witness need not hold.
+    fn validate_against_state_and_deduct_caller(
+        &self,
+        evm: &mut Self::Evm,
+        _: &mut InitialAndFloorGas,
+    ) -> Result<(), Self::Error> {
+        let caller = evm.ctx.tx.caller;
+        evm.ctx
+            .journaled_state
+            .load_account_mut(caller)
+            .map_err(EVMError::Database)?
+            .bump_nonce();
+        Ok(())
+    }
+
+    fn first_frame_input(
+        &mut self,
+        evm: &mut Self::Evm,
+        gas: &mut GasTracker,
+    ) -> Result<Option<FrameInit>, Self::Error> {
+        let mut frame =
+            MainnetHandler::<_, Self::Error, _>::default().first_frame_input(evm, gas)?;
+        if let Some(FrameInit {
+            frame_input: FrameInput::Call(call),
+            ..
+        }) = &mut frame
+        {
+            call.is_static = true;
+        }
+        Ok(frame)
+    }
 }

@@ -8,31 +8,39 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alloy_consensus::BlockHeader as _;
+use alloy_consensus::{BlockHeader as _, TxLegacy, transaction::Recovered};
 use alloy_eips::eip7928::compute_block_access_list_hash;
-use alloy_primitives::{Address, B256};
+use alloy_primitives::{Address, B256, Bytes, TxKind};
 use alloy_rpc_types_debug::ExecutionWitness;
+use alloy_sol_types::SolCall as _;
 use eez_driver::{BlockCommitterHandle, ForkchoiceOutcome};
 use eez_engine::EezEngineTypes;
-use eez_evm::EezEvmConfig;
+use eez_evm::{EezEvmConfig, EezEvmTx, EezEvmTypes};
 use eez_primitives::Block;
 use eez_primitives::EezPrimitives;
 use eez_primitives::Receipt as EthereumReceipt;
+use eez_proof_signer::EEZL2_ADDRESS;
 use eez_proof_signer::validate::support::{
     CheckpointPlan, candidate_block_hash, decode_match_and_recover_signers, observe_outbound_events,
 };
 use eez_proof_signer::validate::{
-    AdmittedBlock, BackendBlockOutput, BlockAnchor, CheckpointAt, SettlementBlockEvidence,
-    StateCheckpoint, ValidatedBlock, ValidatedWindow, ValidationBackend, ValidationError,
+    AdmittedBlock, BackendBlockOutput, BlockAnchor, CheckpointAt, InboundRead,
+    SettlementBlockEvidence, StateCheckpoint, ValidatedBlock, ValidatedWindow, ValidationBackend,
+    ValidationError,
 };
+use eez_protocol::abi::computeCrossChainProxyAddressCall;
+use evm2::ethereum::TxEnvelope;
 use evm2::evm::{CacheDB, Db};
+use evm2::interpreter::Interpreter;
+use evm2::registry::HandlerError;
+use evm2::{Evm, EvmFeatures, Inspector, InspectorConfig};
 use lru::LruCache;
 use reth_chainspec::ChainSpec;
 use reth_consensus::{Consensus as _, HeaderValidator as _};
 use reth_ethereum_consensus::{EthBeaconConsensus, validate_block_post_execution};
 use reth_evm::database::StateProviderDatabase;
 use reth_evm::execute::BlockExecutor as _;
-use reth_evm::{BlockExecutionError, BundleState, ConfigureEvm as _};
+use reth_evm::{BlockExecutionError, BlockExecutorFactory as _, BundleState, ConfigureEvm as _};
 use reth_execution_types::BlockExecutionResult;
 use reth_payload_primitives::PayloadTypes as _;
 use reth_primitives_traits::{RecoveredBlock, SealedHeader};
@@ -42,6 +50,8 @@ use reth_storage_api::{
 };
 
 const MAX_CACHED_CHECKPOINT_BLOCKS: usize = 32_768;
+/// Gas of one L1-to-L2 read.
+const READ_GAS_LIMIT: u64 = 30_000_000;
 
 /// Stateful validation over one live Ethereum node provider.
 #[derive(Debug)]
@@ -53,6 +63,8 @@ pub struct Backend<P> {
     committer: BlockCommitterHandle<EezEngineTypes>,
     // Reth owns blocks, state and receipts; retain only supplemental checkpoints here.
     checkpoints: Arc<Mutex<LruCache<B256, Vec<StateCheckpoint>>>>,
+    /// Held by the one read replay running at a time.
+    read_slot: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl<P> Backend<P> {
@@ -74,6 +86,7 @@ impl<P> Backend<P> {
             checkpoints: Arc::new(Mutex::new(LruCache::new(
                 NonZeroUsize::new(MAX_CACHED_CHECKPOINT_BLOCKS).unwrap(),
             ))),
+            read_slot: Arc::default(),
         }
     }
 }
@@ -432,6 +445,32 @@ where
         .await
         .map_err(|_| ValidationError::DeadlineExceeded)?
     }
+
+    async fn execute_reads(
+        &self,
+        parent: BlockAnchor,
+        block: &ValidatedBlock,
+        _witness: ExecutionWitness,
+        reads: &[InboundRead],
+    ) -> Result<Vec<Bytes>, ValidationError> {
+        let slot = Arc::clone(&self.read_slot).lock_owned().await;
+        let provider = self.provider.clone();
+        let evm_config = self.evm_config.clone();
+        let block = block.decoded().clone();
+        let reads = reads.to_vec();
+        tokio::task::spawn_blocking(move || {
+            // Keep reads serialized until replay really finishes, including on timeout.
+            let _slot = slot;
+            // State is opened by parent hash, so a head moved meanwhile can only
+            // make it unavailable.
+            let db = replay_db(&provider, parent.hash).map_err(provider_error)?;
+            execute_reads(&evm_config, db, block, &reads)
+        })
+        .await
+        .map_err(|error| {
+            ValidationError::InternalInvariant(format!("stateful read worker failed: {error}"))
+        })?
+    }
 }
 
 type ReplayDb =
@@ -446,15 +485,23 @@ struct Replay {
     parent: Box<dyn StateProvider + Send>,
 }
 
+fn replay_db(
+    factory: &impl StateProviderFactory,
+    hash: B256,
+) -> reth_storage_api::errors::ProviderResult<ReplayDb> {
+    let parent = factory.state_by_block_hash(hash)?;
+    Ok(CacheDB::new(Db::new(StateProviderDatabase::new(
+        parent.into_evm_state_provider(),
+    ))))
+}
+
 impl Replay {
     fn open<P: StateProviderFactory>(
         factory: &P,
         hash: B256,
     ) -> reth_storage_api::errors::ProviderResult<Self> {
         Ok(Self {
-            db: CacheDB::new(Db::new(StateProviderDatabase::new(
-                factory.state_by_block_hash(hash)?.into_evm_state_provider(),
-            ))),
+            db: replay_db(factory, hash)?,
             bundle: BundleState::default(),
             parent: factory.state_by_block_hash(hash)?,
         })
@@ -561,6 +608,126 @@ fn execute_block_with_state_checkpoints(
     Ok((output.result, checkpoints, block_access_list_hash))
 }
 
+/// Execute each read on the state at its checkpoint of the validated `block` and
+/// return the results in request order.
+fn execute_reads(
+    evm_config: &EezEvmConfig,
+    mut db: ReplayDb,
+    block: Block,
+    reads: &[InboundRead],
+) -> Result<Vec<Bytes>, ValidationError> {
+    let block = RecoveredBlock::try_recover(block).map_err(read_error)?;
+    let mut env = evm_config.evm_env(block.header()).map_err(read_error)?;
+    env.version.features.remove(
+        EvmFeatures::BASE_FEE_CHECK
+            | EvmFeatures::BALANCE_CHECK
+            | EvmFeatures::NONCE_CHECK
+            | EvmFeatures::EIP3607
+            | EvmFeatures::BLOCK_GAS_LIMIT_CHECK,
+    );
+    env.version.tx_gas_limit_cap = u64::MAX;
+    let mut executor = evm_config
+        .executor_for_block(&mut db, block.sealed_block())
+        .map_err(read_error)?;
+    executor
+        .apply_pre_execution_changes()
+        .map_err(execution_error)?;
+
+    let mut ordered = reads.iter().enumerate().collect::<Vec<_>>();
+    ordered.sort_by_key(|(_, read)| read.at);
+    let mut transactions = block.transactions_recovered().enumerate().peekable();
+    let mut results = vec![Bytes::new(); reads.len()];
+    for group in ordered.chunk_by(|(_, a), (_, b)| a.at == b.at) {
+        let at = group[0].1.at;
+        while let Some((_, transaction)) =
+            transactions.next_if(|(position, _)| CheckpointAt::Transaction(*position) <= at)
+        {
+            executor
+                .execute_transaction(transaction)
+                .map_err(execution_error)?;
+        }
+        // Borrow the checkpoint overlay only while the relaxed read EVM is in use.
+        let mut read_evm = evm_config
+            .block_executor_factory()
+            .evm_with_env(executor.evm_mut().overlay_db_mut(), env.clone());
+        for &(index, read) in group {
+            let proxy = computeCrossChainProxyAddressCall {
+                originalAddress: read.source_address,
+                originalRollupId: read.source_rollup_id,
+            };
+            let proxy = execute_read(
+                &mut read_evm,
+                index,
+                Address::ZERO,
+                EEZL2_ADDRESS,
+                proxy.abi_encode().into(),
+            )?;
+            let proxy = computeCrossChainProxyAddressCall::abi_decode_returns(&proxy)
+                .map_err(read_error)?;
+            let result = execute_read(
+                &mut read_evm,
+                index,
+                proxy,
+                read.target_address,
+                read.data.clone(),
+            )?;
+            // A mismatch fails now: kept outputs stay within what the batch claimed.
+            if result != read.return_data {
+                return Err(ValidationError::Rejected(format!(
+                    "L1-to-L2 read {index} does not return its claimed data"
+                )));
+            }
+            results[index] = result;
+        }
+    }
+    Ok(results)
+}
+
+/// Run one call of read `index` in static context, keeping none of its state.
+fn execute_read(
+    evm: &mut Evm<'_, EezEvmTypes>,
+    index: usize,
+    caller: Address,
+    target: Address,
+    data: Bytes,
+) -> Result<Bytes, ValidationError> {
+    let call = TxLegacy {
+        chain_id: Some(evm.version().chain_id),
+        gas_limit: READ_GAS_LIMIT,
+        to: TxKind::Call(target),
+        input: data,
+        ..Default::default()
+    };
+    let call = Recovered::new_unchecked(EezEvmTx::Ethereum(TxEnvelope::Legacy(call)), caller);
+    let result = evm
+        .transact_with_inspector(&call, &mut StaticFrames)
+        .map_err(|error| match error {
+            HandlerError::Database(error) => provider_error(error),
+            error => read_error(error),
+        })?
+        .discard();
+    if !result.is_success() {
+        return Err(ValidationError::Rejected(format!(
+            "L1-to-L2 read {index} failed: {:?}",
+            result.stop,
+        )));
+    }
+    Ok(result.output)
+}
+
+/// Keeps a whole transaction in static context.
+struct StaticFrames;
+
+impl Inspector<EezEvmTypes> for StaticFrames {
+    fn initialize_interp(&mut self, interp: &mut Interpreter<'_, '_, EezEvmTypes>) {
+        interp.set_static(true);
+    }
+
+    fn inspector_config(&self) -> InspectorConfig {
+        InspectorConfig::without_steps()
+    }
+}
+
 fn canonical_hash<P: BlockHashReader>(provider: &P, number: u64) -> Result<B256, ValidationError> {
     provider
         .block_hash(number)
@@ -572,6 +739,10 @@ fn canonical_hash<P: BlockHashReader>(provider: &P, number: u64) -> Result<B256,
 
 fn provider_error(error: impl std::fmt::Display) -> ValidationError {
     ValidationError::Unavailable(format!("local node provider failed: {error}"))
+}
+
+fn read_error(error: impl std::fmt::Display) -> ValidationError {
+    ValidationError::Rejected(format!("stateful read replay rejected: {error}"))
 }
 
 fn execution_error(error: BlockExecutionError) -> ValidationError {

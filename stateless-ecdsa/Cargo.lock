@@ -1844,8 +1844,10 @@ dependencies = [
  "prost",
  "reth-chainspec",
  "reth-ethereum-primitives",
+ "reth-evm",
  "reth-primitives-traits",
  "reth-trie-common",
+ "revm",
  "serde_json",
  "stateless",
  "tokio",
@@ -1853,6 +1855,7 @@ dependencies = [
  "tonic",
  "tracing",
  "tracing-subscriber",
+ "tries",
 ]
 
 [[package]]
