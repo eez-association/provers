@@ -1,6 +1,6 @@
 use alloy_consensus::constants::EMPTY_OMMER_ROOT_HASH;
-use alloy_consensus::{BlockBody, Header, SignableTransaction as _, TxLegacy};
-use alloy_primitives::{Bytes, Signature, TxKind, U256};
+use alloy_consensus::{BlockBody, Header, SignableTransaction as _};
+use alloy_primitives::{Signature, U256};
 use alloy_rpc_types_engine::{PayloadStatus, PayloadStatusEnum};
 use eez_proof_signer::validate::fixtures::admitted_block_from_consensus_rlp;
 use reth_engine_primitives::{BeaconEngineMessage, OnForkChoiceUpdated};
@@ -45,7 +45,7 @@ fn cached_engine(
     AdmittedBlock,
 ) {
     use alloy_consensus::proofs::{calculate_transaction_root, calculate_withdrawals_root};
-    use eez_primitives::{EEZL2_ADDRESS, SYSTEM_ADDRESS, SystemTransaction};
+    use eez_primitives::{SYSTEM_ADDRESS, SystemTransaction};
     let chain_spec = Arc::new(
         reth_chainspec::ChainSpecBuilder::mainnet()
             .cancun_activated()
@@ -161,6 +161,7 @@ fn cached_engine(
             expected_l2_system_address: SYSTEM_ADDRESS,
             committer,
             checkpoints: Arc::new(Mutex::new(checkpoints)),
+            read_slot: Arc::default(),
         },
         anchor,
         input,
@@ -657,7 +658,7 @@ fn empty_checkpoint_includes_eip_2935_and_matches_the_composer_anchor() {
 
 #[test]
 fn native_deposits_execute_with_and_without_checkpoints() {
-    use eez_primitives::{EEZL2_ADDRESS, SYSTEM_ADDRESS, SystemTransaction};
+    use eez_primitives::{SYSTEM_ADDRESS, SystemTransaction};
 
     let chain_spec = Arc::new(
         reth_chainspec::ChainSpecBuilder::mainnet()
@@ -777,4 +778,107 @@ fn beacon_withdrawals_are_rejected_with_and_without_checkpoints() {
         );
         assert!(replay.bundle.state.is_empty());
     }
+}
+
+#[test]
+fn reads_replay_at_their_checkpoint_and_commit_nothing() {
+    use alloy_primitives::{KECCAK256_EMPTY, bytes};
+    use eez_primitives::SystemTransaction;
+
+    let (deployed, undeployed) = (Address::repeat_byte(0x34), Address::repeat_byte(0x35));
+    let contracts = [
+        // Stands in for `computeCrossChainProxyAddress`: an address is its own proxy.
+        (EEZL2_ADDRESS, bytes!("6004355f5260205ff3")),
+        // SSTORE must fail in static context.
+        (Address::repeat_byte(0x21), bytes!("60015f5500")),
+        // Return the caller, its code hash, the gas left, and EEZL2's balance.
+        (Address::repeat_byte(0x22), bytes!("335f5260205ff3")),
+        (Address::repeat_byte(0x23), bytes!("333f5f5260205ff3")),
+        (Address::repeat_byte(0x24), bytes!("5a5f5260205ff3")),
+        (
+            Address::repeat_byte(0x25),
+            bytes!("734200000000000000000000000000000000000007315f5260205ff3"),
+        ),
+        (deployed, bytes!("00")),
+    ];
+    let delivery = SystemTransaction {
+        chain_id: 1,
+        source_hash: B256::repeat_byte(0x11),
+        gas_limit: eez_primitives::SYSTEM_TX_GAS_CAP,
+        to: EEZL2_ADDRESS,
+        value: U256::from(13),
+        input: Bytes::from_static(&[0xc3, 0xfb, 0x5f, 0x3d]),
+    };
+    let provider: MockEthProvider = MockEthProvider::new();
+    for (address, code) in &contracts {
+        provider.add_account(
+            *address,
+            ExtendedAccount::new(0, U256::ZERO).with_bytecode(code.clone()),
+        );
+    }
+    let block = Block {
+        header: Header {
+            number: 2,
+            gas_limit: 30_000_000,
+            base_fee_per_gas: Some(7),
+            excess_blob_gas: Some(0),
+            ..Default::default()
+        },
+        body: BlockBody {
+            transactions: vec![delivery.into()],
+            ..Default::default()
+        },
+    };
+    let chain_spec = reth_chainspec::ChainSpecBuilder::mainnet()
+        .osaka_activated()
+        .build();
+    let evm_config = EezEvmConfig::new(Arc::new(chain_spec)).unwrap();
+    let execute = |reads: &[InboundRead]| {
+        execute_reads(
+            &evm_config,
+            replay(provider.clone()).db,
+            block.clone(),
+            reads,
+        )
+    };
+    let read = |at, source_address, contract: usize| InboundRead {
+        at,
+        source_address,
+        source_rollup_id: 0,
+        target_address: contracts[contract].0,
+        data: Bytes::new(),
+        return_data: Bytes::new(),
+    };
+
+    let (before, after) = (CheckpointAt::PreExecution, CheckpointAt::Transaction(0));
+    let mut reads = [
+        read(after, deployed, 5),
+        read(before, deployed, 5),
+        read(before, deployed, 2),
+        read(before, undeployed, 3),
+        read(before, undeployed, 4),
+    ];
+    let expected = [
+        B256::with_last_byte(13),
+        B256::ZERO,
+        deployed.into_word(),
+        // The call's nonce bump gives the undeployed proxy an account.
+        KECCAK256_EMPTY,
+        // All 30M less intrinsic gas and GAS itself, above Osaka's transaction cap.
+        U256::from(30_000_000 - 21_000 - 2).into(),
+    ]
+    .map(|word| Bytes::from(word.0));
+    for (read, return_data) in reads.iter_mut().zip(&expected) {
+        read.return_data.clone_from(return_data);
+    }
+    assert_eq!(execute(&reads).unwrap(), expected);
+
+    assert!(matches!(
+        execute(&[read(before, deployed, 1)]),
+        Err(ValidationError::Rejected(reason)) if reason.contains("read 0 failed")
+    ));
+    assert!(matches!(
+        execute(&[read(before, deployed, 2)]),
+        Err(ValidationError::Rejected(reason)) if reason.contains("claimed data")
+    ));
 }

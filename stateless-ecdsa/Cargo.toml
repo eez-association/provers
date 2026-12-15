@@ -34,6 +34,7 @@ eez-prover-evm = { path = "crates/eez-prover-evm" }
 # feat/reth-v2.7-candidate-block-hashes: the reth-v2.7 trie port plus our
 # candidate block hashes and empty-prefix checkpoint.
 stateless-reth = { package = "stateless", git = "https://github.com/eez-association/stateless", rev = "935f25aa0c28c36c3c169e36e36b823206c5a856" }
+tries          = { git = "https://github.com/eez-association/stateless", rev = "935f25aa0c28c36c3c169e36e36b823206c5a856" }
 
 # reth v2.7.0, pinned by `tag` like stateless; see the [patch] below.
 reth-chainspec           = { git = "https://github.com/paradigmxyz/reth", tag = "v2.7.0" }
