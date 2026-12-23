@@ -12,6 +12,7 @@ eez-engine.workspace = true
 eez-evm.workspace = true
 eez-follower.workspace = true
 eez-proof-signer.workspace = true
+eez-protocol.workspace = true
 eez-driver.workspace = true
 
 alloy-consensus.workspace = true
@@ -19,6 +20,7 @@ alloy-eips.workspace = true
 alloy-primitives.workspace = true
 alloy-rlp.workspace = true
 alloy-rpc-types-debug.workspace = true
+alloy-sol-types.workspace = true
 
 reth-chainspec.workspace = true
 reth-consensus.workspace = true

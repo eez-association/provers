@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use alloy_genesis::ChainConfig;
 use alloy_genesis::Genesis;
-use alloy_primitives::{Address, B256};
+use alloy_primitives::{Address, B256, Bytes};
 use alloy_rpc_types_debug::ExecutionWitness;
 use eez_proof_signer::validate::support::{
     CheckpointPlan, decode_match_and_recover_signers, observe_outbound_events,
 };
 use eez_proof_signer::validate::{
-    AdmittedBlock, BackendBlockOutput, BlockAnchor, CheckpointAt, SettlementBlockEvidence,
-    StateCheckpoint, ValidatedBlock, ValidationBackend, ValidationError,
+    AdmittedBlock, BackendBlockOutput, BlockAnchor, CheckpointAt, InboundRead,
+    SettlementBlockEvidence, StateCheckpoint, ValidatedBlock, ValidationBackend, ValidationError,
 };
 use eez_prover_evm::EezEvmConfig;
 use lru::LruCache;
@@ -30,10 +30,11 @@ use stateless_reth::{
     StatelessValidationOutput, stateless_validation_recovered,
     stateless_validation_recovered_with_state_checkpoints,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{debug, info, trace};
 
 mod chain_config;
+mod reads;
 
 // The signer library names its own `CheckpointAt` so it stays free of the
 // stateless fork; these map it at the backend boundary.
@@ -150,6 +151,15 @@ impl Backend {
             })),
             validation_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_VALIDATIONS)),
         })
+    }
+
+    async fn validation_slot(&self) -> Result<OwnedSemaphorePermit, ValidationError> {
+        Arc::clone(&self.validation_slots)
+            .acquire_owned()
+            .await
+            .map_err(|_| {
+                ValidationError::Unavailable("stateless validation scheduler stopped".to_owned())
+            })
     }
 
     /// Execute one block against its exact parent and publish checked evidence.
@@ -269,14 +279,7 @@ impl ValidationBackend for Backend {
                 }
             }
             block.check_parent(parent)?;
-            let permit = Arc::clone(&self.validation_slots)
-                .acquire_owned()
-                .await
-                .map_err(|_| {
-                    ValidationError::Unavailable(
-                        "stateless validation scheduler stopped".to_owned(),
-                    )
-                })?;
+            let permit = self.validation_slot().await?;
             let backend = self.clone();
             let admitted = block.clone();
             tokio::task::spawn_blocking(move || {
@@ -297,6 +300,28 @@ impl ValidationBackend for Backend {
         })
         .await
         .map_err(|_| ValidationError::DeadlineExceeded)?
+    }
+
+    async fn execute_reads(
+        &self,
+        parent: BlockAnchor,
+        block: &ValidatedBlock,
+        witness: ExecutionWitness,
+        reads: &[InboundRead],
+    ) -> Result<Vec<Bytes>, ValidationError> {
+        let permit = self.validation_slot().await?;
+        let evm_config = self.evm_config.clone();
+        let block = block.decoded().clone();
+        let reads = reads.to_vec();
+        tokio::task::spawn_blocking(move || {
+            // As in `validate_next`, the worker owns its slot until execution ends.
+            let _permit = permit;
+            reads::execute_reads(&evm_config, parent, block, witness, &reads)
+        })
+        .await
+        .map_err(|error| {
+            ValidationError::InternalInvariant(format!("stateless read worker failed: {error}"))
+        })?
     }
 }
 

@@ -27,8 +27,11 @@ alloy-sol-types.workspace = true
 
 reth-chainspec.workspace = true
 reth-ethereum-primitives.workspace = true
+reth-evm.workspace = true
 reth-primitives-traits.workspace = true
+revm.workspace = true
 stateless-reth.workspace = true
+tries.workspace = true
 
 clap = { workspace = true, features = ["env"] }
 eyre.workspace = true
