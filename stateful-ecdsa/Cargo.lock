@@ -3160,7 +3160,7 @@ dependencies = [
 [[package]]
 name = "eez-blob"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3171,7 +3171,7 @@ dependencies = [
 [[package]]
 name = "eez-composer"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3212,10 +3212,12 @@ dependencies = [
 [[package]]
 name = "eez-control-rpc"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
+ "alloy-primitives",
  "prost",
  "protoc-bin-vendored",
+ "thiserror 2.0.20",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
@@ -3224,7 +3226,7 @@ dependencies = [
 [[package]]
 name = "eez-deriver"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3251,9 +3253,10 @@ dependencies = [
 [[package]]
 name = "eez-driver"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
+ "alloy-eips",
  "alloy-primitives",
  "alloy-rlp",
  "alloy-rpc-types-debug",
@@ -3282,7 +3285,7 @@ dependencies = [
 [[package]]
 name = "eez-engine"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-eips",
  "alloy-primitives",
@@ -3298,7 +3301,7 @@ dependencies = [
 [[package]]
 name = "eez-evm"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eip7928",
@@ -3320,7 +3323,7 @@ dependencies = [
 [[package]]
 name = "eez-follower"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3336,6 +3339,7 @@ dependencies = [
  "eez-protocol",
  "eez-seq-sig",
  "eyre",
+ "jsonrpsee",
  "reth-chainspec",
  "reth-consensus-common",
  "reth-db",
@@ -3355,7 +3359,7 @@ dependencies = [
 [[package]]
 name = "eez-l1"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3379,7 +3383,7 @@ dependencies = [
 [[package]]
 name = "eez-node-common"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-consensus-any",
@@ -3439,11 +3443,12 @@ dependencies = [
 [[package]]
 name = "eez-p2p"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
  "eez-seq-sig",
+ "eez-timing",
  "eyre",
  "futures-util",
  "libp2p",
@@ -3457,7 +3462,7 @@ dependencies = [
 [[package]]
 name = "eez-payload-codec"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "thiserror 2.0.20",
  "tracing",
@@ -3466,7 +3471,7 @@ dependencies = [
 [[package]]
 name = "eez-primitives"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3485,7 +3490,7 @@ dependencies = [
 [[package]]
 name = "eez-proof-signer"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3514,7 +3519,7 @@ dependencies = [
 [[package]]
 name = "eez-protocol"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3534,7 +3539,7 @@ dependencies = [
 [[package]]
 name = "eez-prover"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-primitives",
  "alloy-rpc-types-debug",
@@ -3588,7 +3593,7 @@ dependencies = [
 [[package]]
 name = "eez-seq-sig"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -3607,8 +3612,9 @@ dependencies = [
 [[package]]
 name = "eez-timing"
 version = "0.1.0"
-source = "git+https://github.com/eez-association/eez-rollup0?rev=72f6221e88227fa995c531323182c8d2f25af347#72f6221e88227fa995c531323182c8d2f25af347"
+source = "git+https://github.com/eez-association/eez-rollup0?rev=2dc08850a5037cf59ef76aab01df4d392884f87b#2dc08850a5037cf59ef76aab01df4d392884f87b"
 dependencies = [
+ "alloy-primitives",
  "thiserror 2.0.20",
  "tokio",
 ]
