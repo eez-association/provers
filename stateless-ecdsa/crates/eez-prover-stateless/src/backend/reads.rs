@@ -132,9 +132,10 @@ pub(super) fn execute_reads(
         let result = returned(index, result)?;
         // A mismatch fails now: kept outputs stay within what the batch claimed.
         if result != read.return_data {
-            return Err(ValidationError::Rejected(format!(
-                "L1-to-L2 read {index} does not return its claimed data"
-            )));
+            return Err(ValidationError::ReadRejected {
+                index,
+                reason: "does not return its claimed data".to_owned(),
+            });
         }
         results[index] = result;
     }
@@ -151,9 +152,10 @@ fn returned(
         ExecutionResult::Revert { .. } => "Revert".to_owned(),
         ExecutionResult::Halt { reason, .. } => format!("{reason:?}"),
     };
-    Err(ValidationError::Rejected(format!(
-        "L1-to-L2 read {index} failed: {reason}"
-    )))
+    Err(ValidationError::ReadRejected {
+        index,
+        reason: format!("failed: {reason}"),
+    })
 }
 
 fn rejected(error: impl std::fmt::Display) -> ValidationError {

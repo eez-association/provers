@@ -673,9 +673,10 @@ fn execute_reads(
             )?;
             // A mismatch fails now: kept outputs stay within what the batch claimed.
             if result != read.return_data {
-                return Err(ValidationError::Rejected(format!(
-                    "L1-to-L2 read {index} does not return its claimed data"
-                )));
+                return Err(ValidationError::ReadRejected {
+                    index,
+                    reason: "does not return its claimed data".to_owned(),
+                });
             }
             results[index] = result;
         }
@@ -707,10 +708,10 @@ fn execute_read(
         })?
         .discard();
     if !result.is_success() {
-        return Err(ValidationError::Rejected(format!(
-            "L1-to-L2 read {index} failed: {:?}",
-            result.stop,
-        )));
+        return Err(ValidationError::ReadRejected {
+            index,
+            reason: format!("failed: {:?}", result.stop),
+        });
     }
     Ok(result.output)
 }

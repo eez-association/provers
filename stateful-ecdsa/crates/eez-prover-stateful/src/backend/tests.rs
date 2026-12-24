@@ -875,10 +875,10 @@ fn reads_replay_at_their_checkpoint_and_commit_nothing() {
 
     assert!(matches!(
         execute(&[read(before, deployed, 1)]),
-        Err(ValidationError::Rejected(reason)) if reason.contains("read 0 failed")
+        Err(ValidationError::ReadRejected { index: 0, reason }) if reason.contains("failed")
     ));
     assert!(matches!(
         execute(&[read(before, deployed, 2)]),
-        Err(ValidationError::Rejected(reason)) if reason.contains("claimed data")
+        Err(ValidationError::ReadRejected { index: 0, reason }) if reason.contains("claimed data")
     ));
 }
