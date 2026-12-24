@@ -155,12 +155,13 @@ fn reads_replay_at_their_checkpoint_and_authenticate_the_witness() {
         Err(ValidationError::Rejected(reason)) => reason,
         other => panic!("expected a rejection, got {other:?}"),
     };
-    assert!(
-        rejection(&witness, read(before, deployed, 1))
-            .contains("read 0 failed: StateChangeDuringStaticCall")
-    );
+    let failed_read = |read| match replay(&witness, &[read]) {
+        Err(ValidationError::ReadRejected { index: 0, reason }) => reason,
+        other => panic!("expected read 0 to be named, got {other:?}"),
+    };
+    assert!(failed_read(read(before, deployed, 1)).contains("failed: StateChangeDuringStaticCall"));
 
-    assert!(rejection(&witness, read(before, deployed, 2)).contains("claimed data"));
+    assert!(failed_read(read(before, deployed, 2)).contains("claimed data"));
 
     let get = || reads[2].clone();
     let mut forged = witness.clone();
